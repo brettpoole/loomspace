@@ -1,4 +1,7 @@
 import base64
+import logging
+import re
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -18,6 +21,31 @@ from app.schemas import (
     ModelsResponse,
 )
 from app.security import decrypt_api_key
+
+logger = logging.getLogger(__name__)
+
+# Block requests to private IP ranges and loopback to prevent SSRF.
+_BLOCKED_HOSTS = re.compile(
+    r'^(localhost|127\.0\.0\.[0-9]{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}'
+    r'|172\.(1[6-9]|2[0-9]|3[01])\.\d{1,3}\.\d{1,3}'
+    r'|192\.168\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|\[::1\]|\[::]\|\[::ffff:127\.0\.0\.1]\)',
+    re.IGNORECASE,
+)
+
+
+def _is_safe_url(url: str) -> bool:
+    """Return True if the URL does not point to a private/internal address."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ''
+        if _BLOCKED_HOSTS.match(host):
+            return False
+        # Reject URLs with no scheme (clearly malformed).
+        if not parsed.scheme or parsed.scheme not in ('http', 'https'):
+            return False
+        return True
+    except Exception:
+        return False
 
 router = APIRouter(tags=["proxy"])
 
@@ -172,6 +200,9 @@ async def fetch_models(
 ):
     profile, api_key = await _get_profile_with_key(profile_id, db)
     base_url = _resolve_base_url(profile.base_url, profile.kind)
+    if not _is_safe_url(base_url):
+        logger.warning("Blocked unsafe URL from profile %s: %s", profile_id, base_url)
+        raise HTTPException(400, "Invalid provider URL — only http/https to public hosts allowed")
     if api_key is None:
         if profile.kind in ("anthropic", "openrouter"):
             raise HTTPException(400, f"No API key stored for profile {profile_id}")
@@ -224,6 +255,9 @@ async def chat(
 ):
     profile, api_key = await _get_profile_with_key(body.profile_id, db)
     base_url = _resolve_base_url(profile.base_url, profile.kind)
+    if not _is_safe_url(base_url):
+        logger.warning("Blocked unsafe URL from profile %s: %s", body.profile_id, base_url)
+        raise HTTPException(400, "Invalid provider URL — only http/https to public hosts allowed")
     if api_key is None:
         if profile.kind in ("anthropic", "openrouter"):
             raise HTTPException(400, f"No API key stored for profile {body.profile_id}")
