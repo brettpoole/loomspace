@@ -10,6 +10,7 @@
     "test": "tsc -p tsconfig.test.json && node -e \"require('fs').writeFileSync('.test-dist/package.json', '{\\\"type\\\":\\\"commonjs\\\"}')\" && node .test-dist/tests/settings.test.js"
   },
   "dependencies": {
+    "@fontsource/geist": "^5.2.9",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0"

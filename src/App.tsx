@@ -34,17 +34,7 @@ import {
   apiStoreKey,
   type ServerConflictError,
 } from './lib/api';
-import {
-  createTextMessage,
-  createMixedMessage,
-  getMessageText,
-  hasAttachments,
-  getAttachmentsByType,
-  processFile,
-  validateFile,
-  verifyImageBytes,
-  type MediaAttachment
-} from './lib/mediaUtils';
+import { createTextMessage, createMixedMessage, getMessageText, hasAttachments, getAttachmentsByType, processFile, validateFile, verifyImageBytes, downloadCodeBlock, isPreviewableImage, isTextLike, isPdf, downloadAttachment, canPreview, extractTextContent, getLanguageFromMimeType, type MediaAttachment } from './lib/mediaUtils'
 import type {
   AIProvider,
   AIProviderConfig,
@@ -226,6 +216,8 @@ export default function App() {
   const [threadEditorTargetId, setThreadEditorTargetId] = useState<string | null>(null);
   const [forkDraft, setForkDraft] = useState<ForkDraft | null>(null);
   const [nodePreviewModal, setNodePreviewModal] = useState<{ title: string; messages: ChatMessage[] } | null>(null);
+  const [attachmentModal, setAttachmentModal] = useState<{ nodeId: string; threadId: string; attachments: MediaAttachment[] } | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<MediaAttachment | null>(null);
   const [deleteMode, setDeleteMode] = useState<{ nodeId: string; parts: { user: boolean; assistant: boolean } } | null>(null);
   const [modelCache, setModelCache] = useState<ModelCache>(() => loadModelCache());
   const [modelsLoadingConfigId, setModelsLoadingConfigId] = useState<string | null>(null);
@@ -721,10 +713,12 @@ export default function App() {
     const onWheel = (event: globalThis.WheelEvent) => {
       event.preventDefault();
       const rect = el.getBoundingClientRect();
+      const zoomGesture = event.ctrlKey || event.metaKey;
 
-      if (event.ctrlKey || event.metaKey) {
+      if (zoomGesture) {
         setState((current) => {
-          const zoom = clamp(current.zoom - event.deltaY * 0.0005, MIN_ZOOM, MAX_ZOOM);
+          const zoomDelta = event.deltaY * 0.0005;
+          const zoom = clamp(current.zoom - zoomDelta, MIN_ZOOM, MAX_ZOOM);
           const pointX = event.clientX - rect.left;
           const pointY = event.clientY - rect.top;
           const scale = zoom / current.zoom;
@@ -802,7 +796,8 @@ export default function App() {
       if (aiSettingsModalOpen) { closeAiSettings(); return; }
       if (threadEditorOpen) { closeThreadEditor(); return; }
       if (workspaceManagerOpen) { closeWorkspaceManager(); return; }
-      if (nodePreviewModal) { setNodePreviewModal(null); return; }
+      if (attachmentModal) { setAttachmentModal(null); return; }
+      if (previewAttachment) { setPreviewAttachment(null); return; }
       if (onboardingVisible) { dismissOnboarding(); return; }
       if (focusMode) { setFocusMode(false); return; }
       if (navMenuOpen) { setNavMenuOpen(false); return; }
@@ -816,7 +811,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [shortcutsOpen, aiSettingsModalOpen, threadEditorOpen, workspaceManagerOpen, nodePreviewModal, onboardingVisible, rightPanelOpen, activeChatThreadId, contextLinkMode, forkDraft, focusMode]);
+  }, [shortcutsOpen, aiSettingsModalOpen, threadEditorOpen, workspaceManagerOpen, nodePreviewModal, attachmentModal, previewAttachment, onboardingVisible, rightPanelOpen, activeChatThreadId, contextLinkMode, forkDraft, focusMode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -826,14 +821,14 @@ export default function App() {
 
       if (key === '?') {
         if (isEditable) return;
-        if (aiSettingsModalOpen || threadEditorOpen || workspaceManagerOpen || nodePreviewModal || onboardingVisible || navMenuOpen) return;
+        if (aiSettingsModalOpen || threadEditorOpen || workspaceManagerOpen || nodePreviewModal || attachmentModal || previewAttachment || onboardingVisible || navMenuOpen) return;
         e.preventDefault();
         e.stopPropagation();
         setShortcutsOpen((open) => !open);
         return;
       }
 
-      if (isEditable || shortcutsOpen || aiSettingsModalOpen || threadEditorOpen || workspaceManagerOpen || nodePreviewModal || onboardingVisible || navMenuOpen) return;
+      if (isEditable || shortcutsOpen || aiSettingsModalOpen || threadEditorOpen || workspaceManagerOpen || nodePreviewModal || attachmentModal || previewAttachment || onboardingVisible || navMenuOpen) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
 
       if (key === 'c') {
@@ -879,7 +874,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [shortcutsOpen, aiSettingsModalOpen, threadEditorOpen, workspaceManagerOpen, nodePreviewModal, onboardingVisible, navMenuOpen, canvasWidth, canvasHeight]);
+  }, [shortcutsOpen, aiSettingsModalOpen, threadEditorOpen, workspaceManagerOpen, nodePreviewModal, attachmentModal, previewAttachment, onboardingVisible, navMenuOpen, canvasWidth, canvasHeight]);
 
 
   function clampViewport(next?: Partial<Pick<LoomspaceState, 'panX' | 'panY' | 'zoom'>>) {
@@ -2096,38 +2091,80 @@ export default function App() {
   const settingsEditorModelsLoading = settingsEditorConfig ? modelsLoadingConfigId === settingsEditorConfig.id : false;
   const settingsEditorHasCachedModels = settingsEditorConfig ? Boolean(modelCache[settingsEditorConfig.id] ?? modelCache[providerModelCacheKey(settingsEditorConfig)]) : false;
 
-  const renderNodeFooter = (title: string, messages: ChatMessage[]) => (
-    <div className="node-footer">
-      {messages.length > 0 ? (
-        <button
-          type="button"
-          className="node-expand-toggle"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (e.detail > 1) return;
-            if (readMoreTimerRef.current) window.clearTimeout(readMoreTimerRef.current);
-            const openedAt = Date.now();
-            readMoreTimerRef.current = window.setTimeout(() => {
-              readMoreTimerRef.current = null;
-              if (Date.now() < suppressReadMoreUntil.current || suppressReadMoreUntil.current > openedAt) return;
-              setNodePreviewModal({ title, messages });
-            }, 320);
-          }}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            suppressReadMoreUntil.current = Date.now() + 400;
-            if (readMoreTimerRef.current) {
-              window.clearTimeout(readMoreTimerRef.current);
-              readMoreTimerRef.current = null;
-            }
-          }}
-        >
-          Read more
-        </button>
-      ) : null}
-    </div>
-  );
+  const renderNodeFooter = (title: string, messages: ChatMessage[], threadId?: string, nodeId?: string) => {
+    const attachments = messages.flatMap(msg => msg.content?.attachments || []);
+    const maxInline = 4;
+    const inline = attachments.slice(0, maxInline);
+    const overflow = attachments.slice(maxInline);
+    
+    return (
+      <div className="node-footer">
+        {inline.length > 0 && (
+          <div className="attachment-icons">
+            {inline.map(att => (
+              <button
+                key={att.id}
+                className={`attachment-icon icon-${att.type}`}
+                title={att.filename}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (threadId && nodeId) {
+                    setAttachmentModal({ threadId, nodeId, attachments });
+                  }
+                }}
+                aria-label={`${att.filename} (${att.type})`}
+              >
+                {att.type === 'image' ? '🖼️' : '📄'}
+              </button>
+            ))}
+            {overflow.length > 0 && (
+              <button
+                className="attachment-overflow-folder"
+                title={`${overflow.length} more attachment${overflow.length > 1 ? 's' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (threadId && nodeId) {
+                    setAttachmentModal({ threadId, nodeId, attachments });
+                  }
+                }}
+                aria-label={`${overflow.length} more attachments`}
+              >
+                📁 +{overflow.length}
+              </button>
+            )}
+          </div>
+        )}
+        {messages.length > 0 ? (
+          <button
+            type="button"
+            className="node-expand-toggle"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (e.detail > 1) return;
+              if (readMoreTimerRef.current) window.clearTimeout(readMoreTimerRef.current);
+              const openedAt = Date.now();
+              readMoreTimerRef.current = window.setTimeout(() => {
+                readMoreTimerRef.current = null;
+                if (Date.now() < suppressReadMoreUntil.current || suppressReadMoreUntil.current > openedAt) return;
+                setNodePreviewModal({ title, messages });
+              }, 320);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              suppressReadMoreUntil.current = Date.now() + 400;
+              if (readMoreTimerRef.current) {
+                window.clearTimeout(readMoreTimerRef.current);
+                readMoreTimerRef.current = null;
+              }
+            }}
+          >
+            Read more
+          </button>
+        ) : null}
+      </div>
+    );
+  };
 
   const renderNodeDeleteCorner = (thread: ThreadLane, node: ThreadNode, isSelected: boolean) =>
     isSelected && !contextLinkMode ? (
@@ -3023,7 +3060,7 @@ export default function App() {
                               </div>
                               <strong style={{ color: ctxNode.sourceThreadColor }}>{ctxNode.sourceThreadTitle}</strong>
                               <small>{ctxNode.messages.length} messages · {ctxNode.createdAt.slice(0, 10)}</small>
-                              {renderNodeFooter(ctxNode.sourceThreadTitle, ctxNode.messages)}
+                              {renderNodeFooter(ctxNode.sourceThreadTitle, ctxNode.messages, thread.id, node.id)}
                               {renderNodeDeleteCorner(thread, node, isSelected)}
                             </div>
                             {renderContextSelectOverlay(node.id, ctxPart)}
@@ -3082,7 +3119,7 @@ export default function App() {
                             </div>
                             <strong>{chatNode.summary}</strong>
                             <small>{chatNode.model}</small>
-                            {renderNodeFooter(chatNode.summary, chatNode.messages)}
+                            {renderNodeFooter(chatNode.summary, chatNode.messages, thread.id, node.id)}
                             {renderNodeDeleteCorner(thread, node, isSelected)}
                           </div>
                           {renderContextSelectOverlay(node.id, ctxPart)}
@@ -3399,6 +3436,124 @@ export default function App() {
           </section>
         </div>
       ) : null}
+      {attachmentModal ? (
+        <div className="chat-modal-backdrop" onClick={() => setAttachmentModal(null)}>
+          <section className="chat-modal attachment-modal" onClick={(e) => e.stopPropagation()}>
+            <header className="chat-modal-header">
+              <div>
+                <p className="eyebrow">Attachments</p>
+                <h2>{attachmentModal.attachments.length} file{attachmentModal.attachments.length !== 1 ? 's' : ''}</h2>
+              </div>
+              <button type="button" className="quiet" onClick={() => setAttachmentModal(null)} aria-label="Close">×</button>
+            </header>
+            <div className="attachment-list">
+              {attachmentModal.attachments.map((att) => (
+                <div 
+                  key={att.id} 
+                  className={`attachment-item type-${att.type}`}
+                  onClick={() => canPreview(att.mimeType) && setPreviewAttachment(att)}
+                  style={{ cursor: canPreview(att.mimeType) ? 'pointer' : 'default' }}
+                >
+                  <div className="attachment-preview">
+                    {att.type === 'image' && att.preview ? (
+                      <img src={att.preview} alt={att.filename} className="attachment-thumbnail" />
+                    ) : (
+                      <div className="attachment-icon-display">
+                        {att.type === 'image' ? '🖼️' : '📄'}
+                      </div>
+                    )}
+                  </div>
+                  <div className="attachment-info">
+                    <p className="attachment-filename">{att.filename}</p>
+                    <p className="attachment-meta">{att.mimeType} • {(att.size / 1024).toFixed(1)} KB</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="quiet attachment-download"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      downloadAttachment(att);
+                    }}
+                    aria-label={`Download ${att.filename}`}
+                  >
+                    ↓
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      ) : null}
+      {previewAttachment ? (
+        <div className="chat-modal-backdrop" onClick={() => setPreviewAttachment(null)}>
+          <section className="chat-modal attachment-modal" onClick={(e) => e.stopPropagation()}>
+            <header className="chat-modal-header">
+              <div>
+                <p className="eyebrow">Preview</p>
+                <h2>{previewAttachment.filename}</h2>
+              </div>
+              <button type="button" className="quiet" onClick={() => setPreviewAttachment(null)} aria-label="Close">×</button>
+            </header>
+            <div className="attachment-preview-content">
+              {isPreviewableImage(previewAttachment.mimeType) ? (
+                <div style={{ textAlign: 'center', padding: '20px' }}>
+                  <img 
+                    src={previewAttachment.data} 
+                    alt={previewAttachment.filename}
+                    style={{ maxWidth: '100%', maxHeight: '60dvh', objectFit: 'contain' }}
+                  />
+                </div>
+              ) : isPdf(previewAttachment.mimeType) ? (
+                <iframe
+                  src={previewAttachment.data}
+                  title={previewAttachment.filename}
+                  style={{
+                    width: '100%',
+                    height: '60dvh',
+                    border: 'none',
+                    borderRadius: '4px'
+                  }}
+                />
+              ) : isTextLike(previewAttachment.mimeType) ? (
+                <pre style={{
+                  overflowX: 'auto',
+                  padding: '16px',
+                  backgroundColor: 'rgba(0, 0, 0, 0.2)',
+                  borderRadius: '4px',
+                  maxHeight: '60dvh',
+                  fontSize: '13px',
+                  lineHeight: '1.5',
+                  color: '#c9d5f2'
+                }}>
+                  <code>{extractTextContent(previewAttachment)}</code>
+                </pre>
+              ) : (
+                <div style={{ padding: '20px', textAlign: 'center', color: '#94a3c8' }}>
+                  <p>Preview not available for this file type</p>
+                  <p style={{ fontSize: '13px', marginTop: '10px' }}>{previewAttachment.mimeType}</p>
+                </div>
+              )}
+            </div>
+            <div style={{ padding: '16px', borderTop: '1px solid rgba(255, 255, 255, 0.06)', display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                onClick={() => downloadAttachment(previewAttachment)}
+                style={{
+                  padding: '8px 16px',
+                  backgroundColor: 'rgba(124, 247, 194, 0.12)',
+                  border: '1px solid rgba(124, 247, 194, 0.3)',
+                  borderRadius: '4px',
+                  color: '#9bf4cd',
+                  cursor: 'pointer',
+                  fontSize: '13px'
+                }}
+              >
+                Download
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
 
 
       {workspaceManagerOpen ? (
@@ -3492,10 +3647,11 @@ export default function App() {
                 <h3 className="shortcuts-group-title">Canvas</h3>
                 <dl className="shortcuts-list">
                   <div className="shortcut-row"><dt><kbd>Scroll</kbd></dt><dd>Pan canvas</dd></div>
+                  <div className="shortcut-row"><dt><kbd>Shift</kbd> + scroll</dt><dd>Horizontal pan</dd></div>
                   <div className="shortcut-row"><dt><kbd>Space</kbd> + drag</dt><dd>Pan canvas</dd></div>
                   <div className="shortcut-row"><dt>Pinch (trackpad)</dt><dd>Zoom canvas in / out</dd></div>
+                  <div className="shortcut-row"><dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + scroll</dt><dd>Zoom canvas in / out</dd></div>
                   <div className="shortcut-row"><dt><kbd>C</kbd></dt><dd>Center canvas and reset zoom</dd></div>
-                  <div className="shortcut-row"><dt><kbd>Ctrl</kbd> + scroll</dt><dd>Zoom canvas in / out</dd></div>
                   <div className="shortcut-row"><dt><kbd>+</kbd> / <kbd>−</kbd></dt><dd>Zoom canvas in / out</dd></div>
                 </dl>
               </section>
@@ -3881,16 +4037,25 @@ function FormattedMessage({ text, rich = false }: { text: string; rich?: boolean
   );
 }
 
-function CodeBlock({ inline, className, children, ...props }: any) {
+interface CodeBlockProps extends React.ComponentPropsWithoutRef<'code'> {
+  node?: unknown;
+}
+
+function CodeBlock({ className, children, node, ...props }: CodeBlockProps) {
   const [copied, setCopied] = useState(false);
   const value = String(children ?? '').replace(/\n$/, '');
   const language = /language-(\w+)/.exec(className ?? '')?.[1];
+  const isInline = !className;
 
-  if (inline) {
+  if (isInline) {
     return <code className={className} {...props}>{children}</code>;
   }
 
-  async function copyCode() {
+  function copyCode() {
+    downloadCodeBlock(value, language);
+  }
+
+  async function handleCopy() {
     await navigator.clipboard.writeText(value);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1400);
@@ -3900,7 +4065,10 @@ function CodeBlock({ inline, className, children, ...props }: any) {
     <div className="code-block-shell">
       <div className="code-block-header">
         <span>{language ?? 'code'}</span>
-        <button type="button" onClick={copyCode}>{copied ? 'Copied' : 'Copy code'}</button>
+        <div className="code-block-actions">
+          <button type="button" onClick={handleCopy}>{copied ? 'Copied' : 'Copy code'}</button>
+          <button type="button" onClick={copyCode} title="Download code">Download</button>
+        </div>
       </div>
       <pre className={className}><code {...props}>{value}</code></pre>
     </div>

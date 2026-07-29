@@ -10,6 +10,15 @@ exports.getMessageText = getMessageText;
 exports.hasAttachments = hasAttachments;
 exports.getAttachmentsByType = getAttachmentsByType;
 exports.decodeBase64Text = decodeBase64Text;
+exports.getLanguageExtension = getLanguageExtension;
+exports.downloadCodeBlock = downloadCodeBlock;
+exports.isPreviewableImage = isPreviewableImage;
+exports.isTextLike = isTextLike;
+exports.isPdf = isPdf;
+exports.downloadAttachment = downloadAttachment;
+exports.canPreview = canPreview;
+exports.extractTextContent = extractTextContent;
+exports.getLanguageFromMimeType = getLanguageFromMimeType;
 // File processing utilities
 async function processFile(file) {
     return new Promise((resolve, reject) => {
@@ -120,4 +129,120 @@ function decodeBase64Text(base64) {
     catch {
         return '';
     }
+}
+// Language to file extension mapping
+const LANGUAGE_EXTENSIONS = {
+    javascript: 'js',
+    typescript: 'ts',
+    python: 'py',
+    java: 'java',
+    csharp: 'cs',
+    cpp: 'cpp',
+    c: 'c',
+    go: 'go',
+    rust: 'rs',
+    ruby: 'rb',
+    php: 'php',
+    swift: 'swift',
+    kotlin: 'kt',
+    scala: 'scala',
+    r: 'r',
+    matlab: 'm',
+    perl: 'pl',
+    bash: 'sh',
+    shell: 'sh',
+    zsh: 'sh',
+    sql: 'sql',
+    html: 'html',
+    xml: 'xml',
+    css: 'css',
+    scss: 'scss',
+    less: 'less',
+    json: 'json',
+    yaml: 'yaml',
+    yml: 'yaml',
+    toml: 'toml',
+    markdown: 'md',
+    plaintext: 'txt',
+    text: 'txt',
+};
+// Get file extension for a programming language
+function getLanguageExtension(language) {
+    if (!language)
+        return 'txt';
+    const normalized = language.toLowerCase().trim();
+    return LANGUAGE_EXTENSIONS[normalized] || normalized.slice(0, 4) || 'txt';
+}
+// Download code block content as a file
+function downloadCodeBlock(code, language) {
+    const extension = getLanguageExtension(language);
+    const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const filename = `code_${timestamp}.${extension}`;
+    const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(link.href);
+}
+// Check if a MIME type is a safe-to-preview image
+function isPreviewableImage(mimeType) {
+    return /^image\/(jpeg|png|gif|webp|svg\+xml)$/.test(mimeType);
+}
+// Check if a MIME type is text-like (safe to render as text)
+function isTextLike(mimeType) {
+    return /^text\/|\/json$|\/xml$|\/javascript$|\/typescript$|^application\/(json|xml)/.test(mimeType);
+}
+// Check if a MIME type is a PDF
+function isPdf(mimeType) {
+    return mimeType === 'application/pdf';
+}
+// Download an attachment with proper encoding
+function downloadAttachment(attachment) {
+    const link = document.createElement('a');
+    link.href = attachment.data;
+    link.download = attachment.filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+// Check if an attachment can be previewed in the modal
+function canPreview(mimeType) {
+    return isPreviewableImage(mimeType) || isTextLike(mimeType) || isPdf(mimeType);
+}
+// Extract text content from base64-encoded attachment
+function extractTextContent(attachment) {
+    try {
+        // Data URL format: "data:text/plain;base64,..."
+        // Or just base64: "SGVsbG8gV29ybGQ="
+        const base64 = attachment.data.includes('base64,')
+            ? attachment.data.split('base64,')[1]
+            : attachment.data;
+        const text = decodeBase64Text(base64);
+        return text;
+    }
+    catch (e) {
+        return '[Could not decode text content]';
+    }
+}
+// Get programming language for syntax highlighting from MIME type
+function getLanguageFromMimeType(mimeType) {
+    const mimeToLang = {
+        'text/plain': 'plaintext',
+        'application/json': 'json',
+        'application/xml': 'xml',
+        'text/html': 'html',
+        'text/css': 'css',
+        'text/javascript': 'javascript',
+        'application/javascript': 'javascript',
+        'text/typescript': 'typescript',
+        'application/typescript': 'typescript',
+        'text/python': 'python',
+        'text/x-python': 'python',
+        'text/x-sh': 'bash',
+        'text/x-shellscript': 'bash',
+    };
+    return mimeToLang[mimeType];
 }
