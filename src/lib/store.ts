@@ -170,6 +170,20 @@ export function deleteProviderConfig(settings: AISettings, configId: string): AI
   return { activeProviderConfigId, providerConfigs };
 }
 
+export function pruneModelCache(
+  modelCache: Record<string, string[]>,
+  configIds: Set<string>,
+): Record<string, string[]> {
+  /** Remove cached model lists for provider configs that no longer exist. */
+  const pruned: Record<string, string[]> = {};
+  for (const [configId, models] of Object.entries(modelCache)) {
+    if (configIds.has(configId) && Array.isArray(models) && models.length > 0) {
+      pruned[configId] = models;
+    }
+  }
+  return pruned;
+}
+
 
 export function computeMetrics(state: LoomspaceState): FabricMetrics {
   const threads = Array.isArray(state.threads) ? state.threads : [];
