@@ -98,6 +98,12 @@ const MODEL_PRICING: Record<string, { inputPerMillion: number; outputPerMillion:
 
 type PersistedModelCache = Record<string, string[]>;
 
+/** Maximum number of model lists cached per provider config. */
+const MAX_CACHE_PER_ENTRY = 50;
+
+/** Maximum total number of provider configs allowed in the model cache. */
+const MAX_CACHE_ENTRIES = 200;
+
 function newWorkspaceId() {
   return `workspace-${crypto.randomUUID().slice(0, 8)}`;
 }
@@ -155,7 +161,19 @@ export function loadModelCache(): Record<string, string[]> {
 
 export function saveModelCache(cache: Record<string, string[]>) {
   try {
-    localStorage.setItem(MODEL_CACHE_KEY, JSON.stringify(cache));
+    const pruned = pruneModelCache(cache, new Set(Object.keys(cache)));
+    // Enforce upper bounds to prevent localStorage bloat.
+    const overflow = Object.keys(pruned).length - MAX_CACHE_ENTRIES;
+    if (overflow > 0) {
+      const sorted = Object.entries(pruned).sort((a, b) => {
+        // Keep the most recently added entries by sorting by key (RFC 4122 timestamps sort lexicographically).
+        return b[0].localeCompare(a[0]);
+      });
+      for (let i = 0; i < overflow; i++) {
+        delete pruned[sorted[i]![0]];
+      }
+    }
+    localStorage.setItem(MODEL_CACHE_KEY, JSON.stringify(pruned));
   } catch {
     // Ignore storage write failures; model listing still works without persistence.
   }

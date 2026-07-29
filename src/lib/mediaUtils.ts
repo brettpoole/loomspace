@@ -80,19 +80,30 @@ export function createMixedMessage(text: string, attachments: MediaAttachment[])
 }
 
 // Backward compatibility - migrate old text messages to new format
-export function migrateMessage(oldMessage: any): ChatMessage {
+export function migrateMessage(oldMessage: unknown): ChatMessage {
+  if (!oldMessage || typeof oldMessage !== 'object') {
+    // Return a minimal valid ChatMessage for empty/invalid input.
+    return {
+      id: '',
+      role: 'user',
+      content: createTextMessage(''),
+      text: '',
+    };
+  }
   // If already has content object, it's already migrated
-  if (oldMessage.content && typeof oldMessage.content === 'object') {
+  const msg = oldMessage as Record<string, unknown>;
+  if (msg.content && typeof msg.content === 'object') {
     return oldMessage as ChatMessage;
   }
 
   // Migrate old text-only message
-  const text = oldMessage.text || oldMessage.content || '';
+  const text = (msg.text as string) || (msg.content as string) || '';
   return {
-    ...oldMessage,
+    id: typeof msg.id === 'string' ? msg.id : undefined,
+    role: (msg.role as string) ?? 'user',
     content: createTextMessage(text),
     text: text // Keep for backward compatibility — clean up after migration period ends
-  };
+  } as ChatMessage;
 }
 
 // Extract text content for API calls and display

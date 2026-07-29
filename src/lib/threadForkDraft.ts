@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { appendContextInjection, createContextNode } from './store';
-import type { ChatMessage, ForkDraft, ThreadLane } from './types';
+import type { ForkDraft, LoomspaceState, ThreadLane } from './types';
+import type { ChatMessage } from './types';
 
 export interface ForkSelectionPart {
   nodeId: string;
@@ -21,7 +22,7 @@ interface ThreadForkDraftRuntime {
   setContextLinkPointer: (pointer: { x: number; y: number } | null) => void;
   setContextLinkSnapTarget: (target: { threadId: string; nodeId: string } | null) => void;
   setRightPanelOpen: (open: boolean) => void;
-  setState: Dispatch<SetStateAction<any>>;
+  setState: Dispatch<SetStateAction<LoomspaceState>>;
   focusCanvasOnThread: (threads: ThreadLane[], thread: ThreadLane, threadIndex: number, zoom: number) => { panX: number; panY: number };
   zoom: number;
   openChatThread: (threadId: string) => void;
@@ -115,7 +116,7 @@ export class ThreadForkDraftSession {
     if (selectedCount === 0) return;
     const baseThread = this.runtime.createThread(`Fork of ${forkDraft.sourceThreadTitle}`, sourceThread.description, this.runtime.threads.length);
     const thread = this.buildForkThread(baseThread, sourceThread, forkDraft.selectedNodes);
-    this.runtime.setState((current: any) => {
+    this.runtime.setState((current: LoomspaceState) => {
       const nextThreads = [...current.threads, thread];
       return {
         ...current,
