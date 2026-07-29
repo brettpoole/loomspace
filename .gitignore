@@ -1,14 +1,36 @@
+# === Node.js ===
 node_modules/
 dist/
+.build/
 *.tsbuildinfo
 vite.config.js
 vite.config.d.ts
-.env
-entities.json
-mempalace.yaml
+
+# === Python ===
 __pycache__/
-data/
+*.py[cod]
+*.egg-info/
 dist/
-node_modules/
-*.tsbuildinfo
-graphify-out/cost.json
+*.egg
+.venv/
+venv/
+
+# === Generated / build artifacts ===
+.test-dist/
+graphify-out/
+
+# === Secrets and sensitive data ===
+.env
+.env.*
+!.env.example
+
+# === OS artifacts ===
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# === Temporary files ===
+*.tmp
+*.log

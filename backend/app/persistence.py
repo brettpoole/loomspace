@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 from typing import Any
 
 from sqlalchemy import select
@@ -11,7 +12,36 @@ SETTINGS_ROW_ID = "__loomspace_settings__"
 WORKSPACE_STORE_ROW_ID = "__loomspace_workspace_store__"
 WORKSPACE_STORE_UPDATED_AT_ROW_ID = "__loomspace_workspace_store_updated_at__"
 SETTINGS_UPDATED_AT_ROW_ID = "__loomspace_settings_updated_at__"
+ENCRYPTION_SALT_ROW_ID = "__loomspace_encryption_salt__"
 
+# === Encryption salt helpers ===
+
+
+def generate_salt() -> str:
+    """Generate a cryptographically secure random 32-byte hex salt."""
+    return secrets.token_hex(32)
+
+
+async def load_encryption_salt(db: AsyncSession) -> str | None:
+    """Load the encryption salt from the reserved database row.
+
+    Returns None if the salt has not been persisted yet.
+    """
+    try:
+        blob = await load_reserved_json(ENCRYPTION_SALT_ROW_ID, db)
+        if blob and isinstance(blob, dict) and isinstance(blob.get("salt"), str):
+            return blob["salt"]
+    except Exception:  # pragma: no cover - defensive
+        pass
+    return None
+
+
+async def save_encryption_salt(salt: str, db: AsyncSession) -> None:
+    """Persist the encryption salt to the reserved database row."""
+    try:
+        await save_reserved_json(ENCRYPTION_SALT_ROW_ID, {"salt": salt}, db)
+    except Exception:  # pragma: no cover - defensive
+        pass
 
 
 async def load_reserved_json(

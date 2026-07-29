@@ -1,12 +1,16 @@
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import Workspace
 from app.persistence import WORKSPACE_STORE_ROW_ID, load_reserved_json, save_reserved_json
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["workspace"])
 
@@ -73,7 +77,12 @@ async def save_workspace_store(
             if workspace.id not in incoming_ids:
                 await db.delete(workspace)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Failed to save workspace store")
+        raise HTTPException(500, "Failed to save workspace store")
     return {"ok": True}
 
 
@@ -107,5 +116,10 @@ async def save_workspace(
         db.add(workspace)
     else:
         workspace.data = body
-    await db.commit()
+    try:
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Failed to save workspace")
+        raise HTTPException(500, "Failed to save workspace")
     return {"ok": True}

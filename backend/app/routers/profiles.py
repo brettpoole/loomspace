@@ -1,8 +1,10 @@
+import logging
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -17,6 +19,8 @@ from app.schemas import (
     UpsertProfileRequest,
 )
 from app.security import encrypt_api_key
+
+logger = logging.getLogger(__name__)
 
 # Whitelist of valid AI provider kinds
 VALID_PROVIDER_KINDS = {
@@ -157,7 +161,12 @@ async def _upsert(
         settings_blob["activeProviderConfigId"] = profile.id
     await save_reserved_json(SETTINGS_ROW_ID, settings_blob, db)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Failed to save profile")
+        raise HTTPException(500, "Failed to save profile")
     await db.refresh(profile)
     return profile
 
@@ -205,9 +214,15 @@ async def save_settings(
         profile.base_url = payload['base_url']
 
     incoming_id_set = set(incoming_ids)
-    for profile in existing_profiles.values():
-        if profile.id not in incoming_id_set:
-            await db.delete(profile)
+    # Do not delete Profile rows — profile creation/deletion goes through
+    # dedicated endpoints so the frontend can save arbitrary subsets of
+    # profile metadata without accidentally nuking profiles it didn't send.
+    params_to_remove: list[str] = []
+    for profile_id in params_map:
+        if profile_id not in incoming_id_set:
+            params_to_remove.append(profile_id)
+    for profile_id in params_to_remove:
+        del params_map[profile_id]
 
     provider_params_by_id = {
         profile['id']: params_payload
@@ -228,7 +243,12 @@ async def save_settings(
         db,
     )
 
-    await db.commit()
+    try:
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Failed to save settings")
+        raise HTTPException(500, "Failed to save settings")
 
     refreshed_profiles = await _list_profiles(db)
     refreshed_map = {profile.id: profile for profile in refreshed_profiles}
@@ -285,7 +305,12 @@ async def delete_profile(
         settings_blob["activeProviderConfigId"] = remaining_profiles[0].id if remaining_profiles else ""
     await save_reserved_json(SETTINGS_ROW_ID, settings_blob, db)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Failed to delete profile")
+        raise HTTPException(500, "Failed to delete profile")
     return {"ok": True}
 
 
@@ -300,7 +325,12 @@ async def store_key(
     if profile is None:
         raise HTTPException(404, "Profile not found")
     profile.encrypted_api_key = encrypt_api_key(body.api_key)
-    await db.commit()
+    try:
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Failed to store API key")
+        raise HTTPException(500, "Failed to store API key")
     return {"ok": True}
 
 
@@ -314,5 +344,10 @@ async def clear_key(
     if profile is None:
         raise HTTPException(404, "Profile not found")
     profile.encrypted_api_key = None
-    await db.commit()
+    try:
+        await db.commit()
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Failed to clear API key")
+        raise HTTPException(500, "Failed to clear API key")
     return {"ok": True}
